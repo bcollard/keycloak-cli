@@ -8,7 +8,7 @@ import (
 	"github.com/bcollard/keycloak-cli/internal/api"
 	"github.com/bcollard/keycloak-cli/internal/cliutil"
 	"github.com/bcollard/keycloak-cli/internal/tui"
-	"github.com/charmbracelet/huh"
+	"charm.land/huh/v2"
 	"github.com/spf13/cobra"
 )
 
