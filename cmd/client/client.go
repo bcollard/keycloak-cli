@@ -40,6 +40,15 @@ var (
 	createDisabled            bool
 )
 
+// add-mapper flags (non-interactive when --client-id is set)
+var (
+	mapperClientID string
+	mapperName     string
+	mapperType     string
+	mapperProtocol string
+	mapperConfig   []string
+)
+
 func init() {
 	Cmd.PersistentFlags().StringVarP(&realmFlag, "realm", "r", "", "Realm name (overrides REALM_NAME env var)")
 
@@ -59,10 +68,17 @@ func init() {
 
 	deleteCmd.Flags().StringArrayVar(&deleteClientIDs, "client-id", nil, "Client clientId to delete (alias: --client; repeatable; enables non-interactive mode)")
 
+	addMapperCmd.Flags().StringVar(&mapperClientID, "client-id", "", "Client clientId (alias: --client; enables non-interactive mode)")
+	addMapperCmd.Flags().StringVar(&mapperName, "name", "", "Protocol-mapper instance name (required with --client-id)")
+	addMapperCmd.Flags().StringVar(&mapperType, "mapper-type", "", "Protocol-mapper provider id, e.g. oidc-hardcoded-claim-mapper (required with --client-id)")
+	addMapperCmd.Flags().StringVar(&mapperProtocol, "protocol", "openid-connect", "Protocol the mapper applies to")
+	addMapperCmd.Flags().StringArrayVar(&mapperConfig, "config", nil, "Mapper config key=value (repeatable)")
+
 	createCmd.Flags().SetNormalizeFunc(cliutil.AliasNormalizer(map[string]string{"client": "client-id"}))
 	deleteCmd.Flags().SetNormalizeFunc(cliutil.AliasNormalizer(map[string]string{"client": "client-id"}))
+	addMapperCmd.Flags().SetNormalizeFunc(cliutil.AliasNormalizer(map[string]string{"client": "client-id"}))
 
-	Cmd.AddCommand(listCmd, createCmd, deleteCmd)
+	Cmd.AddCommand(listCmd, createCmd, deleteCmd, addMapperCmd)
 }
 
 func realmFromEnvOrPrompt() (string, error) {
@@ -341,6 +357,114 @@ func runDeleteInteractive(c *api.Client, realm string) error {
 		}
 		fmt.Printf("Deleted client: %s\n", id)
 	}
+	return nil
+}
+
+var addMapperCmd = &cobra.Command{
+	Use:   "add-mapper",
+	Short: "Attach a protocol mapper to a client (interactive or via --client-id)",
+	RunE: func(cmd *cobra.Command, args []string) error {
+		c, err := requireClient()
+		if err != nil {
+			return err
+		}
+		realm, err := realmFromEnvOrPrompt()
+		if err != nil {
+			return err
+		}
+
+		if mapperClientID != "" {
+			return runAddMapperNonInteractive(c, realm)
+		}
+		return runAddMapperInteractive(c, realm)
+	},
+}
+
+func runAddMapperNonInteractive(c *api.Client, realm string) error {
+	if mapperName == "" || mapperType == "" {
+		return fmt.Errorf("--name and --mapper-type are required with --client-id")
+	}
+	config, err := parseKV(mapperConfig)
+	if err != nil {
+		return err
+	}
+	cl, err := c.FindClientByClientID(realm, mapperClientID)
+	if err != nil {
+		return err
+	}
+	id, err := c.AddProtocolMapperToClient(realm, cl.ID, mapperName, mapperProtocol, mapperType, config)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("Protocol mapper '%s' (%s) added to client '%s' with ID: %s\n",
+		mapperName, mapperType, mapperClientID, id)
+	return nil
+}
+
+func runAddMapperInteractive(c *api.Client, realm string) error {
+	clients, err := c.GetClients(realm)
+	if err != nil {
+		return err
+	}
+	if len(clients) == 0 {
+		fmt.Println("No clients found.")
+		return nil
+	}
+	var options []huh.Option[string]
+	for _, cl := range clients {
+		label := cl.ClientID
+		if cl.Name != "" && cl.Name != cl.ClientID {
+			label += "  (" + cl.Name + ")"
+		}
+		options = append(options, huh.NewOption(label, cl.ID))
+	}
+	clientUUID, err := tui.Select("Select a client:", options)
+	if err != nil {
+		return err
+	}
+	clientName := clientUUID
+	for _, cl := range clients {
+		if cl.ID == clientUUID {
+			clientName = cl.ClientID
+			break
+		}
+	}
+
+	name := mapperName
+	if name == "" {
+		if name, err = tui.Input("Mapper name", "my-mapper", true); err != nil {
+			return err
+		}
+	}
+	mType := mapperType
+	if mType == "" {
+		if mType, err = tui.Input("Mapper type (provider id)", "oidc-hardcoded-claim-mapper", true); err != nil {
+			return err
+		}
+	}
+
+	kvs := mapperConfig
+	if len(kvs) == 0 {
+		text, err := tui.Text("Config key=value (one per line, optional)", "claim.name=foo\nclaim.value=bar\naccess.token.claim=true")
+		if err != nil {
+			return err
+		}
+		for _, line := range strings.Split(text, "\n") {
+			if line = strings.TrimSpace(line); line != "" {
+				kvs = append(kvs, line)
+			}
+		}
+	}
+	config, err := parseKV(kvs)
+	if err != nil {
+		return err
+	}
+
+	id, err := c.AddProtocolMapperToClient(realm, clientUUID, name, mapperProtocol, mType, config)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("Protocol mapper '%s' (%s) added to client '%s' with ID: %s\n", name, mType, clientName, id)
 	return nil
 }
 

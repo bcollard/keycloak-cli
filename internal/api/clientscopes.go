@@ -69,16 +69,22 @@ func (c *Client) AddScopeToClient(realm, clientID, scopeID, scopeType string) er
 // AddProtocolMapperToScope attaches a protocol mapper to a client scope.
 // mapperType is the Keycloak protocol-mapper id (e.g. "oidc-audience-mapper").
 func (c *Client) AddProtocolMapperToScope(realm, scopeID, name, protocol, mapperType string, config map[string]string) (string, error) {
+	return c.PostCreated(
+		fmt.Sprintf("/admin/realms/%s/client-scopes/%s/protocol-mappers/models", realm, scopeID),
+		protocolMapperBody(name, protocol, mapperType, config),
+	)
+}
+
+// protocolMapperBody builds a ProtocolMapperRepresentation. protocol defaults
+// to "openid-connect" when empty.
+func protocolMapperBody(name, protocol, mapperType string, config map[string]string) map[string]any {
 	if protocol == "" {
 		protocol = "openid-connect"
 	}
-	return c.PostCreated(
-		fmt.Sprintf("/admin/realms/%s/client-scopes/%s/protocol-mappers/models", realm, scopeID),
-		map[string]any{
-			"name":           name,
-			"protocol":       protocol,
-			"protocolMapper": mapperType,
-			"config":         config,
-		},
-	)
+	return map[string]any{
+		"name":           name,
+		"protocol":       protocol,
+		"protocolMapper": mapperType,
+		"config":         config,
+	}
 }

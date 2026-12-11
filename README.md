@@ -203,6 +203,7 @@ kc group add-member -r myrealm --user-id 7f8e... --group-id 1a2b...
 kc client list
 kc client create    # interactive: client ID, name, OAuth2 flows, redirect URIs
 kc client delete    # interactive multi-select + confirmation
+kc client add-mapper # attach a protocol mapper directly to a client
 ```
 
 ```bash
@@ -237,6 +238,22 @@ Non-interactive `delete` (any `--client-id` triggers script mode; repeatable):
 ```bash
 kc client delete -r myrealm --client-id client-a --client-id web-app
 ```
+
+Non-interactive `add-mapper` (`--client-id` triggers script mode; `--name` and
+`--mapper-type` are then required, `--config` is repeatable):
+
+```bash
+kc client add-mapper -r myrealm \
+  --client-id client-a \
+  --name tenant-claim \
+  --mapper-type oidc-hardcoded-claim-mapper \
+  --config claim.name=tenant \
+  --config claim.value=acme \
+  --config access.token.claim=true
+```
+
+Use `kc client add-mapper` for a mapper that only one client needs. Use
+`kc client-scope add-mapper` when several clients share it.
 
 ### Client scope management
 

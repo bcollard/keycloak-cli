@@ -55,6 +55,15 @@ func (c *Client) FindClientByClientID(realm, clientID string) (*KCClient, error)
 	return nil, fmt.Errorf("client not found: clientId=%q", clientID)
 }
 
+// AddProtocolMapperToClient attaches a protocol mapper directly to a client.
+// clientUUID is the client's internal id, not its clientId.
+func (c *Client) AddProtocolMapperToClient(realm, clientUUID, name, protocol, mapperType string, config map[string]string) (string, error) {
+	return c.PostCreated(
+		fmt.Sprintf("/admin/realms/%s/clients/%s/protocol-mappers/models", realm, clientUUID),
+		protocolMapperBody(name, protocol, mapperType, config),
+	)
+}
+
 func (c *Client) GetClientInitialToken(realm string) (string, error) {
 	body, err := c.PostRaw(fmt.Sprintf("/admin/realms/%s/clients-initial-access", realm), map[string]any{
 		"expiration": 3600,

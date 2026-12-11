@@ -109,3 +109,57 @@ func TestCreateClient_SendsBearerAndJSON(t *testing.T) {
 		t.Errorf("got id=%q, want new-client-uuid", id)
 	}
 }
+
+func TestAddProtocolMapperToClient(t *testing.T) {
+	var (
+		gotPath   string
+		gotMethod string
+		gotBody   map[string]any
+	)
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		gotMethod = r.Method
+		_ = json.NewDecoder(r.Body).Decode(&gotBody)
+		w.Header().Set("Location",
+			"/admin/realms/test/clients/client-uuid/protocol-mappers/models/new-mapper-id")
+		w.WriteHeader(http.StatusCreated)
+	})
+	c, _ := newTestClient(t, handler)
+
+	id, err := c.AddProtocolMapperToClient(
+		"test", "client-uuid",
+		"tenant-claim",
+		"", // protocol — should default
+		"oidc-hardcoded-claim-mapper",
+		map[string]string{
+			"claim.name":         "tenant",
+			"claim.value":        "acme",
+			"access.token.claim": "true",
+		},
+	)
+	if err != nil {
+		t.Fatalf("AddProtocolMapperToClient: %v", err)
+	}
+	if id != "new-mapper-id" {
+		t.Errorf("got id=%s, want new-mapper-id", id)
+	}
+	if gotMethod != http.MethodPost {
+		t.Errorf("got method=%s, want POST", gotMethod)
+	}
+	if want := "/admin/realms/test/clients/client-uuid/protocol-mappers/models"; gotPath != want {
+		t.Errorf("got path=%s, want %s", gotPath, want)
+	}
+	if gotBody["name"] != "tenant-claim" {
+		t.Errorf("name = %v, want tenant-claim", gotBody["name"])
+	}
+	if gotBody["protocolMapper"] != "oidc-hardcoded-claim-mapper" {
+		t.Errorf("protocolMapper = %v, want oidc-hardcoded-claim-mapper", gotBody["protocolMapper"])
+	}
+	if gotBody["protocol"] != "openid-connect" {
+		t.Errorf("protocol should default to openid-connect, got %v", gotBody["protocol"])
+	}
+	cfg, _ := gotBody["config"].(map[string]any)
+	if cfg["claim.value"] != "acme" {
+		t.Errorf("claim.value = %v, want acme", cfg["claim.value"])
+	}
+}
