@@ -18,6 +18,8 @@ type Client struct {
 	serverURL         string
 	secretHeaderName  string
 	secretHeaderValue string
+	clientID          string
+	clientSecret      string
 	token             *config.Token
 }
 
@@ -27,6 +29,8 @@ func New(cfg *config.Config, token *config.Token) *Client {
 		serverURL:         strings.TrimRight(cfg.ServerURL, "/"),
 		secretHeaderName:  cfg.AdminSecretHeaderName,
 		secretHeaderValue: cfg.AdminSecretHeaderValue,
+		clientID:          cfg.ClientID,
+		clientSecret:      cfg.ClientSecret,
 		token:             token,
 	}
 }
@@ -73,6 +77,53 @@ func requestToken(serverURL string, form url.Values) (*config.Token, error) {
 	}, nil
 }
 
+// fetchClientToken obtains a token with the OAuth2 client-credentials grant.
+// It does not save anything; callers decide what to persist.
+// Client credentials issue no refresh token, so an expired token is replaced
+// by calling this again.
+func fetchClientToken(serverURL, clientID, clientSecret string) (*config.Token, error) {
+	form := url.Values{}
+	form.Set("grant_type", "client_credentials")
+	form.Set("client_id", clientID)
+	form.Set("client_secret", clientSecret)
+
+	t, err := requestToken(serverURL, form)
+	if err != nil {
+		return nil, fmt.Errorf("client login failed: %w", err)
+	}
+	t.RefreshToken = ""
+	t.RefreshExpiresAt = t.ExpiresAt // no refresh token; the client secret is used to renew
+	t.GrantType = config.GrantClientCredentials
+	t.ClientID = clientID
+	return t, nil
+}
+
+// LoginClient signs in with a client ID and secret (client-credentials grant)
+// and saves the server settings and the token. No admin password is stored.
+func LoginClient(serverURL, clientID, clientSecret, secretHeaderName, secretHeaderValue string) error {
+	serverURL = strings.TrimRight(serverURL, "/")
+	t, err := fetchClientToken(serverURL, clientID, clientSecret)
+	if err != nil {
+		return err
+	}
+
+	cfg, err := config.LoadConfig()
+	if err != nil {
+		cfg = &config.Config{}
+	}
+	cfg.ServerURL = serverURL
+	cfg.Username = ""
+	cfg.Password = ""
+	cfg.ClientID = clientID
+	cfg.ClientSecret = clientSecret
+	cfg.AdminSecretHeaderName = secretHeaderName
+	cfg.AdminSecretHeaderValue = secretHeaderValue
+	if err := config.SaveConfig(cfg); err != nil {
+		return err
+	}
+	return config.SaveToken(t)
+}
+
 // Login obtains a token via ROPC and saves both config and token.
 func Login(serverURL, username, password, secretHeaderName, secretHeaderValue string) error {
 	serverURL = strings.TrimRight(serverURL, "/")
@@ -115,9 +166,25 @@ func (c *Client) refreshIfNeeded() error {
 	switch c.token.GrantType {
 	case config.GrantPassword, "": // "" = token.json from before GrantType existed
 		return c.renewWithRefreshToken()
+	case config.GrantClientCredentials:
+		return c.renewWithClientCredentials()
 	default:
 		return fmt.Errorf("unknown session type %q, please run: kc login", c.token.GrantType)
 	}
+}
+
+// renewWithClientCredentials requests a new token with the saved client
+// secret: client-credentials sessions have no refresh token.
+func (c *Client) renewWithClientCredentials() error {
+	if c.clientID != c.token.ClientID || c.clientSecret == "" {
+		return fmt.Errorf("client credentials for %q not found in config, please run: kc login", c.token.ClientID)
+	}
+	t, err := fetchClientToken(c.serverURL, c.clientID, c.clientSecret)
+	if err != nil {
+		return fmt.Errorf("token renewal failed: %w", err)
+	}
+	*c.token = *t
+	return config.SaveToken(c.token)
 }
 
 // renewWithRefreshToken uses the refresh token of a password session.

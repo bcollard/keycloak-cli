@@ -13,6 +13,8 @@ type Config struct {
 	Password               string `json:"admin_password,omitempty"`
 	AdminSecretHeaderName  string `json:"admin_secret_header_name,omitempty"`
 	AdminSecretHeaderValue string `json:"admin_secret_header_value,omitempty"`
+	ClientID               string `json:"client_id,omitempty"`
+	ClientSecret           string `json:"client_secret,omitempty"`
 }
 
 // Keys lists all settable config keys in display order.
@@ -22,12 +24,15 @@ var Keys = []string{
 	"password",
 	"secret-header-name",
 	"secret-header-value",
+	"client-id",
+	"client-secret",
 }
 
 // SensitiveKeys are masked in output.
 var SensitiveKeys = map[string]bool{
 	"password":            true,
 	"secret-header-value": true,
+	"client-secret":       true,
 }
 
 func (c *Config) Get(key string) string {
@@ -42,6 +47,10 @@ func (c *Config) Get(key string) string {
 		return c.AdminSecretHeaderName
 	case "secret-header-value":
 		return c.AdminSecretHeaderValue
+	case "client-id":
+		return c.ClientID
+	case "client-secret":
+		return c.ClientSecret
 	}
 	return ""
 }
@@ -58,6 +67,10 @@ func (c *Config) Set(key, value string) bool {
 		c.AdminSecretHeaderName = value
 	case "secret-header-value":
 		c.AdminSecretHeaderValue = value
+	case "client-id":
+		c.ClientID = value
+	case "client-secret":
+		c.ClientSecret = value
 	default:
 		return false
 	}
@@ -65,7 +78,10 @@ func (c *Config) Set(key, value string) bool {
 }
 
 // Grant types recorded in Token.GrantType.
-const GrantPassword = "password"
+const (
+	GrantPassword          = "password"
+	GrantClientCredentials = "client_credentials"
+)
 
 // Token is the session saved in token.json. GrantType and ClientID record how
 // the session was obtained, so a renewal uses the same method. Token files
