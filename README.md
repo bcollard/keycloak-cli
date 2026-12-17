@@ -59,6 +59,88 @@ kc client list -r myrealm
 ```
 
 
+## Client credentials login (service account)
+
+By default `kc` signs in as an admin user with a password. If that admin account has
+OTP enabled, a password-only sign-in fails, and scripts cannot answer the OTP prompt.
+For those cases, sign in as a confidential client with its secret instead. No username,
+password or OTP is used.
+
+### 1. Create the client in Keycloak
+
+`kc` always signs in to the `master` realm, and it manages the other realms through
+`master`. Create the client there:
+
+1. In the `master` realm, go to **Clients → Create client**. Choose OpenID Connect and
+   set a Client ID, for example `kc-cli`.
+2. On the capability page, turn **Client authentication** on. Turn **Standard flow** and
+   **Direct access grants** off. Turn **Service accounts roles** on.
+3. Open the client's **Client scopes** tab and add **`kc-admin-api`** as a *Default*
+   scope. Keycloak 26.8 and later check the token's audience on every admin API call,
+   and tokens without this scope get `401 Unauthorized`.
+4. Open the **Service account roles** tab and assign the roles `kc` needs. To manage
+   every realm, assign the master realm role **`admin`**. That gives full admin access,
+   the same as the admin user, so grant only what you need.
+5. Open the **Credentials** tab and copy the client secret. Store it in a secret
+   manager or an environment variable. Do not commit it to a repository.
+
+### 2. Configure kc
+
+```bash
+# stored config (the secret is prompted for, not typed on the command line)
+kc config set server https://keycloak.example.com
+kc config set client-id kc-cli
+kc config set client-secret           # prompts
+
+kc login
+```
+
+Or pass everything as environment variables, which suits CI:
+
+```bash
+export KC_SERVER="https://keycloak.example.com"
+export KC_CLIENT_ID="kc-cli"
+export KC_CLIENT_SECRET="<client-secret>"   # from a secret manager, not a file in the repo
+kc login
+```
+
+`kc login --client-id kc-cli` works too. It takes the secret from `KC_CLIENT_SECRET`,
+the stored config, or a hidden prompt, and it never prompts for a username or password.
+
+`kc login` picks the sign-in method in this order:
+
+1. `--client-id` or `KC_CLIENT_ID`: client credentials.
+2. `--user` or `KC_ADMIN_USER`: password.
+3. The method of your last successful `kc login`.
+4. Client credentials if the config has a `client-id` and no `username`, otherwise password.
+
+To switch, pass the flag once: `kc login -u admin` or `kc login --client-id kc-cli`.
+A plain `kc login` then keeps using that method.
+
+### How it behaves
+
+- The client ID and secret are saved in `~/.config/kc/config.json` (mode `0600`), and the
+  secret is masked by `kc config show`. A saved admin username and password are kept, so
+  you can switch back without typing them again.
+- A client-credentials sign-in issues no refresh token. When the access token expires,
+  `kc` requests a new one with the secret. Nothing else is needed.
+- Password sign-in is unchanged. Use `kc login -u admin` to switch back to an admin user.
+
+### Rotating the secret
+
+Regenerate the secret in the **Credentials** tab, then run `kc config set client-secret`
+(or set `KC_CLIENT_SECRET` and run `kc login`) with the new value. Old tokens remain valid
+until they expire.
+
+### Security notes
+
+- A holder of the secret has every role the client's service account has. With the master
+  `admin` role, that is full control of all realms.
+- Keep the secret out of shell history: use the prompt or an environment variable from a
+  secret manager, not an inline `kc config set client-secret <value>`.
+- Rotate the secret if it leaks, and disable the client when it's not in use.
+
+
 ## Commands
 
 ### Login & Logout
@@ -70,9 +152,13 @@ Uses stored config as a fallback — if all values are already set via `kc confi
 ```
 Flags:
   -s, --server string               Keycloak server URL (overrides KC_SERVER / stored config)
-  -u, --user string                 Admin username (overrides KC_ADMIN_USER / stored config)
+  -u, --user string                 Admin username; selects password login (overrides KC_ADMIN_USER / stored config)
+      --client-id string            Client ID; selects client-credentials login (overrides KC_CLIENT_ID env var)
       --secret-header-name string   Extra header name (overrides KC_ADMIN_SECRET_HEADER_NAME / stored config)
 ```
+
+With `--client-id`, the secret comes from `KC_CLIENT_SECRET`, the stored config, or a hidden
+prompt. See [Client credentials login](#client-credentials-login-service-account).
 
 The header value is never accepted as a CLI flag — use `KC_ADMIN_SECRET_HEADER_VALUE`,
 stored config, or `kc login` will prompt for it.
@@ -318,6 +404,8 @@ kc config set <key> [value]           # set a key; prompts for value if sensitiv
 | `password` | Admin password *(sensitive — masked in show)* |
 | `secret-header-name` | Extra header name forwarded on every admin request |
 | `secret-header-value` | Extra header value *(sensitive — masked in show)* |
+| `client-id` | Client ID for [client-credentials login](#client-credentials-login-service-account) |
+| `client-secret` | Client secret *(sensitive — masked in show)* |
 
 Config and token files are stored in `~/.config/kc/` (mode `0600`).
 The token is refreshed automatically before it expires.
@@ -333,6 +421,8 @@ Env vars override stored config. Useful for CI or scripting.
 | `KC_ADMIN_PASSWORD` | Admin password |
 | `KC_ADMIN_SECRET_HEADER_NAME` | Extra header name |
 | `KC_ADMIN_SECRET_HEADER_VALUE` | Extra header value |
+| `KC_CLIENT_ID` | Client ID for client-credentials login |
+| `KC_CLIENT_SECRET` | Client secret for client-credentials login |
 | `REALM_NAME` | Pre-select realm for any command that asks for one |
 
 Example `.envrc` (direnv):
