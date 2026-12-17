@@ -64,11 +64,20 @@ func (c *Config) Set(key, value string) bool {
 	return true
 }
 
+// Grant types recorded in Token.GrantType.
+const GrantPassword = "password"
+
+// Token is the session saved in token.json. GrantType and ClientID record how
+// the session was obtained, so a renewal uses the same method. Token files
+// written before these fields existed have both empty; they are password
+// sessions of the admin-cli client.
 type Token struct {
 	AccessToken      string    `json:"access_token"`
 	RefreshToken     string    `json:"refresh_token"`
 	ExpiresAt        time.Time `json:"expires_at"`
 	RefreshExpiresAt time.Time `json:"refresh_expires_at"`
+	GrantType        string    `json:"grant_type,omitempty"`
+	ClientID         string    `json:"client_id,omitempty"`
 }
 
 func dir() (string, error) {

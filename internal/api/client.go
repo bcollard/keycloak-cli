@@ -31,26 +31,27 @@ func New(cfg *config.Config, token *config.Token) *Client {
 	}
 }
 
-// Login obtains a token via ROPC and saves both config and token.
-func Login(serverURL, username, password, secretHeaderName, secretHeaderValue string) error {
-	serverURL = strings.TrimRight(serverURL, "/")
-	tokenURL := fmt.Sprintf("%s/realms/master/protocol/openid-connect/token", serverURL)
+// adminCLIClientID is the public client used for password logins.
+const adminCLIClientID = "admin-cli"
 
-	data := url.Values{}
-	data.Set("grant_type", "password")
-	data.Set("client_id", "admin-cli")
-	data.Set("username", username)
-	data.Set("password", password)
+// tokenURL returns the master realm's token endpoint.
+func tokenURL(serverURL string) string {
+	return fmt.Sprintf("%s/realms/master/protocol/openid-connect/token", strings.TrimRight(serverURL, "/"))
+}
 
-	resp, err := http.PostForm(tokenURL, data)
+// requestToken posts form to the master realm's token endpoint and returns the
+// resulting session. It saves nothing; GrantType and ClientID are left for
+// the caller to set.
+func requestToken(serverURL string, form url.Values) (*config.Token, error) {
+	resp, err := http.PostForm(tokenURL(serverURL), form)
 	if err != nil {
-		return fmt.Errorf("login request failed: %w", err)
+		return nil, fmt.Errorf("token request failed: %w", err)
 	}
 	defer resp.Body.Close()
 
 	body, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("login failed (%d): %s", resp.StatusCode, body)
+		return nil, fmt.Errorf("token request failed (%d): %s", resp.StatusCode, body)
 	}
 
 	var raw struct {
@@ -60,16 +61,33 @@ func Login(serverURL, username, password, secretHeaderName, secretHeaderValue st
 		RefreshExpiresIn int    `json:"refresh_expires_in"`
 	}
 	if err := json.Unmarshal(body, &raw); err != nil {
-		return fmt.Errorf("failed to parse token response: %w", err)
+		return nil, fmt.Errorf("failed to parse token response: %w", err)
 	}
 
 	now := time.Now()
-	t := &config.Token{
+	return &config.Token{
 		AccessToken:      raw.AccessToken,
 		RefreshToken:     raw.RefreshToken,
 		ExpiresAt:        now.Add(time.Duration(raw.ExpiresIn) * time.Second),
 		RefreshExpiresAt: now.Add(time.Duration(raw.RefreshExpiresIn) * time.Second),
+	}, nil
+}
+
+// Login obtains a token via ROPC and saves both config and token.
+func Login(serverURL, username, password, secretHeaderName, secretHeaderValue string) error {
+	serverURL = strings.TrimRight(serverURL, "/")
+	form := url.Values{}
+	form.Set("grant_type", "password")
+	form.Set("client_id", adminCLIClientID)
+	form.Set("username", username)
+	form.Set("password", password)
+
+	t, err := requestToken(serverURL, form)
+	if err != nil {
+		return fmt.Errorf("login failed: %w", err)
 	}
+	t.GrantType = config.GrantPassword
+	t.ClientID = adminCLIClientID
 
 	cfg, err := config.LoadConfig()
 	if err != nil {
@@ -86,46 +104,44 @@ func Login(serverURL, username, password, secretHeaderName, secretHeaderValue st
 	return config.SaveToken(t)
 }
 
+// refreshIfNeeded renews the access token when it is about to expire. The
+// renewal method follows the session's GrantType, not the config, so a
+// setting changed after login cannot switch it.
 func (c *Client) refreshIfNeeded() error {
 	if time.Now().Before(c.token.ExpiresAt.Add(-30 * time.Second)) {
 		return nil
 	}
+
+	switch c.token.GrantType {
+	case config.GrantPassword, "": // "" = token.json from before GrantType existed
+		return c.renewWithRefreshToken()
+	default:
+		return fmt.Errorf("unknown session type %q, please run: kc login", c.token.GrantType)
+	}
+}
+
+// renewWithRefreshToken uses the refresh token of a password session.
+func (c *Client) renewWithRefreshToken() error {
 	if time.Now().After(c.token.RefreshExpiresAt) {
 		return fmt.Errorf("session expired, please run: kc login")
 	}
 
-	tokenURL := fmt.Sprintf("%s/realms/master/protocol/openid-connect/token", c.serverURL)
-	data := url.Values{}
-	data.Set("grant_type", "refresh_token")
-	data.Set("client_id", "admin-cli")
-	data.Set("refresh_token", c.token.RefreshToken)
+	clientID := c.token.ClientID
+	if clientID == "" {
+		clientID = adminCLIClientID
+	}
+	form := url.Values{}
+	form.Set("grant_type", "refresh_token")
+	form.Set("client_id", clientID)
+	form.Set("refresh_token", c.token.RefreshToken)
 
-	resp, err := http.PostForm(tokenURL, data)
+	t, err := requestToken(c.serverURL, form)
 	if err != nil {
 		return fmt.Errorf("token refresh failed: %w", err)
 	}
-	defer resp.Body.Close()
-
-	body, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("token refresh failed (%d): %s", resp.StatusCode, body)
-	}
-
-	var raw struct {
-		AccessToken      string `json:"access_token"`
-		RefreshToken     string `json:"refresh_token"`
-		ExpiresIn        int    `json:"expires_in"`
-		RefreshExpiresIn int    `json:"refresh_expires_in"`
-	}
-	if err := json.Unmarshal(body, &raw); err != nil {
-		return err
-	}
-
-	now := time.Now()
-	c.token.AccessToken = raw.AccessToken
-	c.token.RefreshToken = raw.RefreshToken
-	c.token.ExpiresAt = now.Add(time.Duration(raw.ExpiresIn) * time.Second)
-	c.token.RefreshExpiresAt = now.Add(time.Duration(raw.RefreshExpiresIn) * time.Second)
+	t.GrantType = config.GrantPassword
+	t.ClientID = clientID
+	*c.token = *t
 	return config.SaveToken(c.token)
 }
 
