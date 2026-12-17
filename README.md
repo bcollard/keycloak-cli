@@ -107,13 +107,24 @@ kc login
 `kc login --client-id kc-cli` works too. It takes the secret from `KC_CLIENT_SECRET`,
 the stored config, or a hidden prompt, and it never prompts for a username or password.
 
+`kc login` picks the sign-in method in this order:
+
+1. `--client-id` or `KC_CLIENT_ID`: client credentials.
+2. `--user` or `KC_ADMIN_USER`: password.
+3. The method of your last successful `kc login`.
+4. Client credentials if the config has a `client-id` and no `username`, otherwise password.
+
+To switch, pass the flag once: `kc login -u admin` or `kc login --client-id kc-cli`.
+A plain `kc login` then keeps using that method.
+
 ### How it behaves
 
-- No admin password is saved. The client ID and secret are saved in `~/.config/kc/config.json`
-  (mode `0600`), and the secret is masked by `kc config show`.
+- The client ID and secret are saved in `~/.config/kc/config.json` (mode `0600`), and the
+  secret is masked by `kc config show`. A saved admin username and password are kept, so
+  you can switch back without typing them again.
 - A client-credentials sign-in issues no refresh token. When the access token expires,
   `kc` requests a new one with the secret. Nothing else is needed.
-- Password sign-in is unchanged. Use `kc login -u admin` for an admin user.
+- Password sign-in is unchanged. Use `kc login -u admin` to switch back to an admin user.
 
 ### Rotating the secret
 
@@ -141,8 +152,8 @@ Uses stored config as a fallback — if all values are already set via `kc confi
 ```
 Flags:
   -s, --server string               Keycloak server URL (overrides KC_SERVER / stored config)
-  -u, --user string                 Admin username (overrides KC_ADMIN_USER / stored config)
-      --client-id string            Client ID for client-credentials login (overrides KC_CLIENT_ID / stored config); skips the username and password prompts
+  -u, --user string                 Admin username; selects password login (overrides KC_ADMIN_USER / stored config)
+      --client-id string            Client ID; selects client-credentials login (overrides KC_CLIENT_ID env var)
       --secret-header-name string   Extra header name (overrides KC_ADMIN_SECRET_HEADER_NAME / stored config)
 ```
 

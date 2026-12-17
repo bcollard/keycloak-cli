@@ -15,6 +15,10 @@ type Config struct {
 	AdminSecretHeaderValue string `json:"admin_secret_header_value,omitempty"`
 	ClientID               string `json:"client_id,omitempty"`
 	ClientSecret           string `json:"client_secret,omitempty"`
+	// LoginMethod is the grant type of the last successful kc login
+	// (GrantPassword or GrantClientCredentials). A plain `kc login` reuses it.
+	// It is set by kc login, not by `kc config set`.
+	LoginMethod string `json:"login_method,omitempty"`
 }
 
 // Keys lists all settable config keys in display order.

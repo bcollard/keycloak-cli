@@ -260,3 +260,127 @@ func TestRefresh_UnknownGrantType(t *testing.T) {
 		t.Errorf("token endpoint called %d times, want 0", *calls)
 	}
 }
+
+func TestLoginClient_SavesClientSessionAndKeepsAdminCredentials(t *testing.T) {
+	isolateHome(t)
+	if err := config.SaveConfig(&config.Config{Username: "admin", Password: "pw"}); err != nil {
+		t.Fatalf("SaveConfig: %v", err)
+	}
+	srv, _ := tokenServer(t, func(form url.Values) (int, string) {
+		return http.StatusOK, okTokenBody
+	})
+
+	if err := LoginClient(srv.URL, "kc-cli", "s3cret", "", ""); err != nil {
+		t.Fatalf("LoginClient: %v", err)
+	}
+
+	tok, _ := config.LoadToken()
+	if tok == nil || tok.GrantType != config.GrantClientCredentials || tok.ClientID != "kc-cli" {
+		t.Fatalf("session = %+v, want client_credentials/kc-cli", tok)
+	}
+	if tok.RefreshToken != "" {
+		t.Errorf("client-credentials session must not keep a refresh token")
+	}
+	cfg, _ := config.LoadConfig()
+	if cfg.ClientID != "kc-cli" || cfg.ClientSecret != "s3cret" {
+		t.Errorf("client credentials not saved: %q/%q", cfg.ClientID, cfg.ClientSecret)
+	}
+	if cfg.Username != "admin" || cfg.Password != "pw" {
+		t.Errorf("admin credentials not kept: %q/%q", cfg.Username, cfg.Password)
+	}
+	if cfg.LoginMethod != config.GrantClientCredentials {
+		t.Errorf("LoginMethod = %q, want client_credentials", cfg.LoginMethod)
+	}
+}
+
+func TestLogin_RecordsPasswordMethodAndKeepsClient(t *testing.T) {
+	isolateHome(t)
+	if err := config.SaveConfig(&config.Config{ClientID: "kc-cli", ClientSecret: "s3cret",
+		LoginMethod: config.GrantClientCredentials}); err != nil {
+		t.Fatalf("SaveConfig: %v", err)
+	}
+	srv, _ := tokenServer(t, func(url.Values) (int, string) { return http.StatusOK, okTokenBody })
+
+	if err := Login(srv.URL, "admin", "pw", "", ""); err != nil {
+		t.Fatalf("Login: %v", err)
+	}
+	cfg, _ := config.LoadConfig()
+	if cfg.LoginMethod != config.GrantPassword {
+		t.Errorf("LoginMethod = %q, want password", cfg.LoginMethod)
+	}
+	if cfg.ClientID != "kc-cli" || cfg.ClientSecret != "s3cret" {
+		t.Errorf("client credentials not kept: %q/%q", cfg.ClientID, cfg.ClientSecret)
+	}
+}
+
+func expiredClientToken() *config.Token {
+	return &config.Token{
+		AccessToken:      "old-access",
+		ExpiresAt:        time.Now().Add(-time.Minute),
+		RefreshExpiresAt: time.Now().Add(-time.Minute),
+		GrantType:        config.GrantClientCredentials,
+		ClientID:         "kc-cli",
+	}
+}
+
+func TestRefresh_ClientSessionRequestsNewToken(t *testing.T) {
+	isolateHome(t)
+	srv, calls := tokenServer(t, func(form url.Values) (int, string) {
+		if got := form.Get("grant_type"); got != "client_credentials" {
+			t.Errorf("grant_type = %q, want client_credentials", got)
+		}
+		if form.Get("client_id") != "kc-cli" || form.Get("client_secret") != "s3cret" {
+			t.Errorf("wrong client credentials sent: %v", form)
+		}
+		return http.StatusOK, `{"access_token":"new-access","expires_in":300}`
+	})
+	c := New(&config.Config{ServerURL: srv.URL, ClientID: "kc-cli", ClientSecret: "s3cret"},
+		expiredClientToken())
+
+	var out []any
+	if err := c.Get("/admin/realms", &out); err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if *calls != 1 {
+		t.Errorf("token endpoint called %d times, want 1", *calls)
+	}
+	saved, _ := config.LoadToken()
+	if saved == nil || saved.AccessToken != "new-access" || saved.GrantType != config.GrantClientCredentials {
+		t.Errorf("renewed client session not saved: %+v", saved)
+	}
+}
+
+// A password session must renew with its refresh token even when the config
+// also holds client credentials (the bug in the first version of PR #8).
+func TestRefresh_PasswordSessionIgnoresConfiguredClient(t *testing.T) {
+	isolateHome(t)
+	srv, _ := tokenServer(t, func(form url.Values) (int, string) {
+		if got := form.Get("grant_type"); got != "refresh_token" {
+			t.Errorf("grant_type = %q, want refresh_token", got)
+		}
+		return http.StatusOK, okTokenBody
+	})
+	c := New(&config.Config{ServerURL: srv.URL, ClientID: "kc-cli", ClientSecret: "s3cret"},
+		expiredPasswordToken())
+
+	var out []any
+	if err := c.Get("/admin/realms", &out); err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+}
+
+func TestRefresh_ClientSessionWithoutMatchingConfig(t *testing.T) {
+	isolateHome(t)
+	srv, calls := tokenServer(t, func(url.Values) (int, string) { return http.StatusOK, okTokenBody })
+	c := New(&config.Config{ServerURL: srv.URL, ClientID: "other", ClientSecret: "x"},
+		expiredClientToken())
+
+	var out []any
+	err := c.Get("/admin/realms", &out)
+	if err == nil || !strings.Contains(err.Error(), "kc login") {
+		t.Fatalf("want a 'please run: kc login' error, got %v", err)
+	}
+	if *calls != 0 {
+		t.Errorf("token endpoint called %d times, want 0", *calls)
+	}
+}

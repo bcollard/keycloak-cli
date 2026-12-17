@@ -99,7 +99,8 @@ func fetchClientToken(serverURL, clientID, clientSecret string) (*config.Token, 
 }
 
 // LoginClient signs in with a client ID and secret (client-credentials grant)
-// and saves the server settings and the token. No admin password is stored.
+// and saves the server settings and the token. A saved admin username and
+// password are kept, so `kc login -u` can switch back without retyping them.
 func LoginClient(serverURL, clientID, clientSecret, secretHeaderName, secretHeaderValue string) error {
 	serverURL = strings.TrimRight(serverURL, "/")
 	t, err := fetchClientToken(serverURL, clientID, clientSecret)
@@ -112,10 +113,9 @@ func LoginClient(serverURL, clientID, clientSecret, secretHeaderName, secretHead
 		cfg = &config.Config{}
 	}
 	cfg.ServerURL = serverURL
-	cfg.Username = ""
-	cfg.Password = ""
 	cfg.ClientID = clientID
 	cfg.ClientSecret = clientSecret
+	cfg.LoginMethod = config.GrantClientCredentials
 	cfg.AdminSecretHeaderName = secretHeaderName
 	cfg.AdminSecretHeaderValue = secretHeaderValue
 	if err := config.SaveConfig(cfg); err != nil {
@@ -147,6 +147,7 @@ func Login(serverURL, username, password, secretHeaderName, secretHeaderValue st
 	cfg.ServerURL = serverURL
 	cfg.Username = username
 	cfg.Password = password
+	cfg.LoginMethod = config.GrantPassword
 	cfg.AdminSecretHeaderName = secretHeaderName
 	cfg.AdminSecretHeaderValue = secretHeaderValue
 	if err := config.SaveConfig(cfg); err != nil {
